@@ -1,0 +1,109 @@
+name: Bruno contribution regression audit
+on:
+  push:
+    branches: [audit/bruno-contributions-2026-12-08]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    name: PR ${{ matrix.pr }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - pr: 10144
+            sha: c1a1d32f237b98acad670902ebc9de94b8ac35d2
+            kind: cli
+            tests: "parse-env-override.spec.js cli-global-env-var-override.spec.js"
+          - pr: 10142
+            sha: 2556cb22d28937219fbca8b3014963fbce669d1e
+            kind: cli
+            tests: "reporter-paths.spec.js run-reporter-path-conflict.spec.js"
+          - pr: 10140
+            sha: 2db2716fb2da7ad26c4b35c1ab750f7a74101e94
+            kind: cli
+            tests: "collection-tree-index.spec.js run-folder-tags.spec.js"
+          - pr: 10138
+            sha: 591ec66601b7c4662500250a162887cb6811d2c9
+            kind: e2e
+            tests: "e2e/tests/shortcuts/search-actions.spec.ts"
+          - pr: 10137
+            sha: 26a42ea092d7d6382e71cdf939fa9e1e17f8d7ec
+            kind: common
+            tests: "template.spec.ts"
+          - pr: 10136
+            sha: a17fdc79340e8bdeedb7b5223f63cf5648089631
+            kind: cli
+            tests: "failures-only.spec.js run-failures-only.spec.js"
+          - pr: 10135
+            sha: f55d09f771a8572061de83c6f739cbe06e520a47
+            kind: converters
+            tests: "openapi-scalar-json-bodies.spec.js"
+          - pr: 10133
+            sha: 3def90991a0d25c0f94a41b7a3d382ebdc0fdf6b
+            kind: cli
+            tests: "filter-requests-with-tests.spec.js run-tests-only-inheritance.spec.js"
+          - pr: 10131
+            sha: fe80e3ac3071910b723b9fceb4cbbf90e0742d5a
+            kind: cli
+            tests: "run-response-json-parsing.spec.js"
+          - pr: 10129
+            sha: 3e1a55a94aefca96c37b0078f681648ebb51d44e
+            kind: cli
+            tests: "run-reporter-write-errors.spec.js"
+          - pr: 10127
+            sha: f2e0f3594ee9ab6c945edc3236304f830185958e
+            kind: cli
+            tests: "junit.spec.js"
+          - pr: 10126
+            sha: 85451b3466c4172c50d727574c79eaa01a1fc693
+            kind: requests
+            tests: "ws-client.spec.js"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: Setup and build dependencies
+        uses: ./.github/actions/common/setup-node-deps
+      - name: CLI regression tests
+        if: matrix.kind == 'cli'
+        run: npm run test:ci --workspace=packages/bruno-cli -- --runInBand $TESTS
+        env:
+          TESTS: ${{ matrix.tests }}
+      - name: Reporter template tests
+        if: matrix.kind == 'common'
+        run: npm run test --workspace=packages/bruno-common -- --runInBand $TESTS
+        env:
+          TESTS: ${{ matrix.tests }}
+      - name: Converter regression tests
+        if: matrix.kind == 'converters'
+        run: npm run test:ci --workspace=packages/bruno-converters -- --runInBand $TESTS
+        env:
+          TESTS: ${{ matrix.tests }}
+      - name: WebSocket lifecycle tests
+        if: matrix.kind == 'requests'
+        run: npm run test --workspace=packages/bruno-requests -- --runInBand $TESTS
+        env:
+          TESTS: ${{ matrix.tests }}
+      - name: Install Electron test system dependencies
+        if: matrix.kind == 'e2e'
+        run: |
+          sudo apt-get update
+          sudo apt-get --no-install-recommends install -y libglib2.0-0 libnss3 libdbus-1-3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libgtk-3-0 libasound2t64 xvfb gsettings-desktop-schemas dbus-x11
+          npm ci --prefix packages/bruno-tests/collection
+          path_file="$RUNNER_TEMP/bruno-electron-path"
+          node -e 'require("node:fs").writeFileSync(process.argv[1], require("electron"))' "$path_file"
+          sandbox="$(dirname "$(cat "$path_file")")/chrome-sandbox"
+          test -f "$sandbox"
+          sudo chown root:root "$sandbox"
+          sudo chmod 4755 "$sandbox"
+      - name: Search navigation end-to-end
+        if: matrix.kind == 'e2e'
+        run: xvfb-run -a dbus-run-session -- npx playwright test --project=default --workers=1 $TESTS
+        env:
+          TESTS: ${{ matrix.tests }}
